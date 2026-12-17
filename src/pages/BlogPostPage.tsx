@@ -1,4 +1,4 @@
-import { useParams } from "react-router-dom";
+import { useParams, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useSEO } from "../hooks/useSEO";
 import { useLocale } from "../hooks/useLocale";
@@ -10,24 +10,45 @@ import DOMPurify from "dompurify";
 
 const API_BASE = "/api";
 
+/**
+ * Slugs that were renamed. Old links (Google, other sites, other posts) must
+ * still land on the article instead of "Postimi nuk u gjet".
+ */
+const OLD_SLUGS: Record<string, string> = {
+  "rruget-me-pagese-ne-shqiperi-cilat-jane-dhe-sa-kushtojne": "albania-toll-roads",
+};
+
+/** Hosts that once served this site; links to them are rewritten to relative paths. */
+const OLD_HOSTS = /^https?:\/\/(?:www\.)?(?:rentcartiranaairport\.com|thomas-app\.claudeagent\.letaido\.app)(?=\/|$)/i;
+
+/** Fix links stored in post content: dead dev domain, absolute self-links, renamed slugs. */
+function fixContentLinks(html: string): string {
+  return html.replace(/href="([^"]*)"/g, (_m, href: string) => {
+    let h = href.replace(OLD_HOSTS, "") || "/";
+    h = h.replace(/(\/blog\/)([a-z0-9-]+)/i, (m, pre: string, s: string) => (OLD_SLUGS[s] ? pre + OLD_SLUGS[s] : m));
+    return `href="${h}"`;
+  });
+}
+
 export default function BlogPostPage() {
   const { slug } = useParams<{ slug: string }>();
   const { lang, localePath } = useLocale();
   const { t } = useTranslation();
   const isEn = lang === "en";
+  const renamedTo = slug ? OLD_SLUGS[slug] : undefined;
 
   const [post, setPost] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || renamedTo) return;
     setLoading(true);
     fetch(`${API_BASE}/blog/slug/${encodeURIComponent(slug)}`)
       .then(r => { if (!r.ok) throw new Error("not found"); return r.json(); })
       .then(data => { setPost(data); setLoading(false); })
       .catch(() => { setNotFound(true); setLoading(false); });
-  }, [slug]);
+  }, [slug, renamedTo]);
 
   const title = post ? (isEn && post.titleEn ? post.titleEn : post.titleSq) : "";
   const content = post ? (isEn && post.contentEn ? post.contentEn : post.contentSq) : "";
@@ -57,6 +78,10 @@ export default function BlogPostPage() {
       "mainEntityOfPage": `https://rentcartiranaairport.com${localePath(`/blog/${slug}`)}`
     } : undefined,
   });
+
+  if (renamedTo) {
+    return <Navigate to={localePath(`/blog/${renamedTo}`)} replace />;
+  }
 
   if (loading) {
     return (
@@ -142,7 +167,7 @@ export default function BlogPostPage() {
         {/* Content */}
         <div
           className="prose prose-neutral max-w-none prose-headings:font-semibold prose-a:text-primary prose-img:rounded-lg"
-          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(content) }}
+          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(fixContentLinks(content)) }}
         />
       </article>
 
